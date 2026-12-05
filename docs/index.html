@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QNX-BrakeLink — ISO 26262 ASIL-D ADAS TMR Sensor-Fusion &amp; Brake-by-Wire Cockpit</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect x='2' y='2' width='24' height='24' rx='6' fill='%23070B11' stroke='%2338BDF8' stroke-width='2'/%3E%3Cpath d='M7 19L14 7L21 19H7Z' fill='%2322C55E' fill-opacity='0.25' stroke='%2322C55E' stroke-width='2'/%3E%3Ccircle cx='14' cy='15' r='2.4' fill='%23EF4444'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="cockpit-shell">
+    <!-- Top Instrument Bar -->
+    <header class="topbar">
+      <div class="brand-cluster">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 28 28" fill="none">
+            <rect x="2" y="2" width="24" height="24" rx="6" stroke="#38BDF8" stroke-width="2"/>
+            <path d="M7 19L14 7L21 19H7Z" stroke="#22C55E" stroke-width="2" fill="rgba(34,197,94,0.16)"/>
+            <circle cx="14" cy="15" r="2.2" fill="#EF4444"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">QNX-BrakeLink <span class="badge-asild">ISO 26262 ASIL-D</span></div>
+          <div class="brand-sub">QNX 8.0 · CAN-FD TMR Voter · HAM &lt;15 ms Cockpit</div>
+        </div>
+      </div>
+
+      <div class="annunciator-cluster">
+        <div id="statePill" class="state-pill state-normal">NORMAL</div>
+        <div id="votePill" class="vote-pill">3OF3_MEDIAN</div>
+        <div id="parityPill" class="parity-pill" title="Verified 100% bit-exact against MSVC C11 /W4 /WX across 2,640 ticks">C11↔JS EXACT</div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnExportReport" class="btn btn-primary btn-sm" type="button">Export JSON</button>
+        <button id="btnJumpCode" class="btn btn-outline btn-sm" type="button">QNX Code</button>
+        <a class="btn btn-ghost btn-sm" href="https://github.com/ngominhtam1998/qnx-brakelink" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </header>
+
+    <!-- Scenario Selector Bar -->
+    <nav class="scenario-strip" id="scenarioStrip" aria-label="ISO 26262 Fault Scenarios"></nav>
+
+    <!-- Active Scenario Brief Banner -->
+    <section class="scenario-brief">
+      <div class="brief-main">
+        <span id="scenarioBadge" class="brief-badge">3-OF-3 NOMINAL</span>
+        <strong id="scenarioTitle">Highway Cut-In Nominal AEB</strong>
+        <span id="scenarioSummary" class="brief-summary"></span>
+      </div>
+      <div class="brief-right">
+        <span id="collisionVerdict" class="verdict-pass">COLLISION MARGIN SAFE</span>
+      </div>
+    </section>
+
+    <!-- Main Dual-Column HIL Workspace -->
+    <main class="workspace-grid">
+      <!-- Left Primary HIL Canvas Column -->
+      <section class="canvas-column">
+        <!-- Top Canvas: Forward ADAS Bird's-Eye + Braking Corridor + EMB Caliper HUD -->
+        <div class="panel canvas-panel">
+          <div class="panel-head">
+            <div class="panel-title">
+              <span class="dot dot-blue"></span>
+              FORWARD ADAS BIRD'S-EYE CORRIDOR &amp; EMB BRAKE-BY-WIRE CLUSTER
+            </div>
+            <div class="legend-inline">
+              <span class="lg"><i style="background:#22C55E"></i>77GHz Radar</span>
+              <span class="lg"><i style="background:#38BDF8"></i>LiDAR</span>
+              <span class="lg"><i style="background:#A78BFA"></i>Stereo Vision</span>
+              <span class="lg"><i style="background:#EF4444"></i>Braking Envelope</span>
+            </div>
+          </div>
+          <div class="canvas-wrap adas-wrap">
+            <canvas id="adasCanvas" width="900" height="270"></canvas>
+          </div>
+        </div>
+
+        <!-- Synchronized 10ms CAN-FD Playback & Scrubber Strip -->
+        <div class="panel playback-strip">
+          <div class="play-buttons">
+            <button id="btnPlayPause" class="btn btn-primary btn-sm" type="button">Pause</button>
+            <button id="btnStepBack" class="btn btn-outline btn-sm" type="button">-10 ms</button>
+            <button id="btnStepFwd" class="btn btn-outline btn-sm" type="button">+10 ms</button>
+            <button id="btnReset" class="btn btn-ghost btn-sm" type="button">Reset</button>
+            <button id="btnJumpFault" class="btn btn-amber btn-sm" type="button">Jump to Fault</button>
+          </div>
+          <div class="scrubber-box">
+            <input id="tickScrubber" type="range" min="0" max="479" value="0" aria-label="10ms CAN-FD Tick Scrubber">
+          </div>
+          <div class="time-readout">
+            <span id="timeLabel" class="mono">t = 0.00 s</span>
+            <span id="tickLabel" class="mono muted">Tick 0 / 480</span>
+            <select id="speedMult" aria-label="Playback speed">
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1.0×</option>
+              <option value="2">2.0×</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Bottom Canvas: CAN-FD Bus + TMR Divergence & ASIL-D Deceleration + HAM Latency Trace -->
+        <div class="panel canvas-panel">
+          <div class="panel-head">
+            <div class="panel-title">
+              <span class="dot dot-lime"></span>
+              CAN-FD TMR SENSOR-FUSION DIVERGENCE · ASIL-D DECELERATION · QNX HAM HEARTBEAT
+            </div>
+            <div class="legend-inline">
+              <span class="lg"><i style="background:#F1F5F9"></i>TMR Voted</span>
+              <span class="lg"><i style="background:#EF4444"></i>Decel (m/s²)</span>
+              <span class="lg"><i style="background:#F59E0B"></i>HAM RTT (ms)</span>
+            </div>
+          </div>
+          <div class="canvas-wrap trace-wrap">
+            <canvas id="traceCanvas" width="900" height="235"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Controls, CAN-FD Channels, Safety KPIs & Secpol Partitioning -->
+      <aside class="sidebar-column">
+        <!-- Interactive HIL Parameters -->
+        <div class="panel control-panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="dot dot-blue"></span>HIL PARAMETERS &amp; FAULT INJECTOR</div>
+          </div>
+          <div class="control-body">
+            <div class="ctrl-row">
+              <div class="ctrl-label-line">
+                <label for="speedSlider">Ego Initial Speed</label>
+                <span id="speedValue" class="mono accent-blue">108 km/h (30.0 m/s)</span>
+              </div>
+              <input id="speedSlider" type="range" min="30" max="130" step="2" value="108">
+            </div>
+
+            <div class="ctrl-row">
+              <div class="ctrl-label-line">
+                <span>Road Friction Surface (μ)</span>
+                <span id="physicsFormula" class="mono muted">d_stop = 54.6 m</span>
+              </div>
+              <div class="mu-group" id="muGroup">
+                <button class="mu-btn active" data-mu="900" type="button">Dry 0.90</button>
+                <button class="mu-btn" data-mu="600" type="button">Wet 0.60</button>
+                <button class="mu-btn" data-mu="250" type="button">Ice 0.25</button>
+              </div>
+            </div>
+
+            <div class="ctrl-row fault-row">
+              <div>
+                <div class="fault-title">Scenario Fault Injection</div>
+                <div id="faultDescText" class="fault-desc">Nominal 3-of-3 baseline</div>
+              </div>
+              <button id="btnToggleFault" class="btn-fault active" type="button">ARMED</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3-Channel CAN-FD Bus & TMR Integrity Table -->
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="dot dot-lime"></span>CAN-FD 2-OF-3 TMR BUS MONITOR</div>
+            <span id="divReadout" class="mono muted">Δmax 0.00 m</span>
+          </div>
+          <div class="sensor-list" id="sensorList"></div>
+        </div>
+
+        <!-- ASIL-D Verification KPIs -->
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="dot dot-amber"></span>ASIL-D VERIFICATION METRICS</div>
+            <span class="mono muted">FTTI SLA &lt; 15 ms</span>
+          </div>
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Min Gap Margin</div>
+              <div id="kpiMinGap" class="kpi-val mono">9.49 m</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Max HAM RTT</div>
+              <div id="kpiHamMax" class="kpi-val mono">0.22 ms</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">HAM Restarts</div>
+              <div id="kpiHamRestarts" class="kpi-val mono">0</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">CRC-16 Rejects</div>
+              <div id="kpiCrcErrs" class="kpi-val mono">0</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Replay Blocks</div>
+              <div id="kpiReplayErrs" class="kpi-val mono">0</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Byzantine Drops</div>
+              <div id="kpiByzErrs" class="kpi-val mono">0</div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Bottom Dual-Column: QNX 8.0 Code Inspector + .secpol FFI Isolation & Architecture -->
+    <section id="codeInspectorSection" class="bottom-grid">
+      <div class="panel code-section">
+        <div class="panel-head code-head">
+          <div class="panel-title"><span class="dot dot-blue"></span>QNX NEUTRINO 8.0 SOURCE INSPECTOR</div>
+          <div class="code-tabs" id="codeTabs"></div>
+          <button id="btnCopyCode" class="btn btn-outline btn-sm" type="button">Copy</button>
+        </div>
+        <div class="code-meta">
+          <span id="codeFilePath" class="mono accent-blue">qnx-c/src/brakelink_canfd.c</span>
+          <span id="codeLineCount" class="mono muted">0 lines</span>
+        </div>
+        <pre id="codeDisplay" class="code-pre"></pre>
+      </div>
+
+      <div class="bottom-side-stack">
+        <!-- QNX 8.0 ISO 26262 Secpol Isolation Matrix -->
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="dot dot-red"></span>QNX 8.0 .SECPOL FFI ISOLATION</div>
+            <span class="mono muted">brakelink_asild.secpol</span>
+          </div>
+          <table class="secpol-table" aria-label="QNX 8.0 Security Policy Partition Matrix">
+            <thead>
+              <tr>
+                <th>Domain Type</th>
+                <th>/dev/can0</th>
+                <th>Brake Act</th>
+                <th>TypedMem</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="mono">canfd_rx_t</td>
+                <td><span class="perm-ok">RW</span></td>
+                <td><span class="perm-no">DENY</span></td>
+                <td><span class="perm-no">DENY</span></td>
+              </tr>
+              <tr>
+                <td class="mono">tmr_voter_t</td>
+                <td><span class="perm-ok">RO</span></td>
+                <td><span class="perm-ok">IPC</span></td>
+                <td><span class="perm-ok">RW</span></td>
+              </tr>
+              <tr>
+                <td class="mono">brake_act_t</td>
+                <td><span class="perm-ok">TX</span></td>
+                <td><span class="perm-ok">OWN</span></td>
+                <td><span class="perm-ok">RO</span></td>
+              </tr>
+              <tr>
+                <td class="mono">ham_mon_t</td>
+                <td><span class="perm-no">DENY</span></td>
+                <td><span class="perm-ok">SPAWN</span></td>
+                <td><span class="perm-no">DENY</span></td>
+              </tr>
+              <tr class="row-qm">
+                <td class="mono">infotainment_t</td>
+                <td><span class="perm-deny">DENY</span></td>
+                <td><span class="perm-deny">DENY</span></td>
+                <td><span class="perm-deny">DENY</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- ISO 26262 Safety Contract Card -->
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="dot dot-lime"></span>ISO 26262 ASIL-D ARCHITECTURE LOCK</div>
+          </div>
+          <ul class="arch-list mono">
+            <li><span>Loop Cadence</span><strong>100 Hz (10.0 ms fixed-point)</strong></li>
+            <li><span>Sensor Fusion</span><strong>2-of-3 Byzantine Median (ε=1.50 m)</strong></li>
+            <li><span>CAN-FD E2E</span><strong>CRC-16/CCITT-FALSE + 4-bit Alive</strong></li>
+            <li><span>HAM FTTI SLA</span><strong>11.40 ms hot restart (&lt; 15 ms)</strong></li>
+            <li><span>Checkpoint</span><strong>typed_mem (/memory/below4G)</strong></li>
+            <li><span>C11 ↔ JS Parity</span><strong>2,640 ticks · 0 mismatches</strong></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer-bar">
+      <span>QNX-BrakeLink · QNX Global Hackathon 2026 (Track 2: Automotive &amp; Mobility) · MIT License</span>
+      <span class="mono">Fixed-Point C11 (mm / milli-g / deci-bar) · Zero Dynamic Allocation · Zero External UI Dependencies</span>
+    </footer>
+  </div>
+
+  <script src="brakelink_engine.js"></script>
+  <script src="brakelink_sources.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+# Build artifacts & temporary video render scratch
+qnx-c/build/
+qnx-c/policy/*.bin
+*.obj
+*.exe
+*.ifs
+tmp_vid/
+media/*.mp4
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

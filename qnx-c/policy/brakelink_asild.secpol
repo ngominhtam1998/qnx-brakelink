@@ -1,0 +1,110 @@
+# QNX-BrakeLink: QNX Neutrino 8.0 ISO 26262 ASIL-D Security Policy
+# Compile with: secpolcompile -o brakelink_asild.bin brakelink_asild.secpol
+# Load at boot: secpolpush /etc/system/config/brakelink_asild.bin
+#
+# Freedom From Interference (FFI, ISO 26262-6):
+#   Strictly isolates ASIL-D safety domains:
+#     - canfd_rx_t     : CAN-FD hardware bus driver (dev-can-*)
+#     - tmr_voter_t    : 2-of-3 Byzantine Sensor-Fusion Voter (brakelink_voter)
+#     - brake_act_t    : Electro-Mechanical Brake-by-Wire Actuator (brakelink_actuator)
+#     - ham_mon_t      : QNX High Availability Manager supervisor (ham)
+#   Strictly sandboxes QM domain:
+#     - infotainment_t : Cabin HMI / IVI cluster (ZERO access to /dev/can0,
+#                        brake actuation channels, typed memory, or HAM restarts!)
+
+# Security domain type declarations
+type init_t;
+type ham_mon_t;
+type canfd_rx_t;
+type tmr_voter_t;
+type brake_act_t;
+type infotainment_t;
+
+# Device & IPC channel path types
+type dev_can0_t;
+type dev_brake_act_t;
+type dev_ham_t;
+type tmem_asild_t;
+type hmi_telemetry_ro_t;
+
+# Allow boot script (init_t) to spawn and transition each domain cleanly
+allow_spawn init_t {
+    ham_mon_t
+    canfd_rx_t
+    tmr_voter_t
+    brake_act_t
+    infotainment_t
+};
+
+# ---------------------------------------------------------------------------
+# 1. QNX High Availability Manager (ham_mon_t) — Sub-15 ms Hot-Restart Domain
+# ---------------------------------------------------------------------------
+allow_attach ham_mon_t /proc/ham dev_ham_t;
+allow ham_mon_t self:ability {
+    PROCMGR_AID_SPAWN
+    PROCMGR_AID_SIGNAL
+    PROCMGR_AID_PRIORITY
+    PROCMGR_AID_MEM_LOCK
+};
+# HAM is authorized ONLY to respawn ASIL-D voter & actuator processes on CONDDEATH
+allow_spawn ham_mon_t {
+    tmr_voter_t
+    brake_act_t
+};
+allow ham_mon_t tmr_voter_t:process { signal get_info };
+allow ham_mon_t brake_act_t:process { signal get_info };
+
+# ---------------------------------------------------------------------------
+# 2. CAN-FD Bus Driver (canfd_rx_t) — Hardware MMIO / IRQ Isolation
+# ---------------------------------------------------------------------------
+allow_attach canfd_rx_t /dev/can0 dev_can0_t;
+allow canfd_rx_t self:ability {
+    PROCMGR_AID_IO
+    PROCMGR_AID_INTERRUPT
+    PROCMGR_AID_MEM_PHYS
+    PROCMGR_AID_PRIORITY
+    PROCMGR_AID_MEM_LOCK
+};
+# Restrict CAN driver solely to its hardware registers & /dev/can0 namespace
+allow canfd_rx_t dev_can0_t:file { read write ioctl };
+
+# ---------------------------------------------------------------------------
+# 3. 2-of-3 TMR Sensor-Fusion Voter (tmr_voter_t) — ASIL-D Core
+# ---------------------------------------------------------------------------
+allow tmr_voter_t dev_can0_t:file { read ioctl };
+allow tmr_voter_t dev_brake_act_t:channel { connect send };
+allow tmr_voter_t dev_ham_t:channel { connect send };
+allow tmr_voter_t tmem_asild_t:typed_mem { read write map };
+allow tmr_voter_t hmi_telemetry_ro_t:file { write };
+allow tmr_voter_t self:ability {
+    PROCMGR_AID_PRIORITY
+    PROCMGR_AID_MEM_LOCK
+    PROCMGR_AID_CLOCKSET:nonroot
+};
+# Note: tmr_voter_t has ZERO PROCMGR_AID_IO, ZERO SPAWN, ZERO filesystem write outside RO telemetry
+
+# ---------------------------------------------------------------------------
+# 4. Brake-by-Wire EMB Actuator (brake_act_t) — Independent Fail-Operational Hold
+# ---------------------------------------------------------------------------
+allow_attach brake_act_t /dev/brakelink_act dev_brake_act_t;
+allow brake_act_t dev_can0_t:file { write ioctl };
+allow brake_act_t dev_ham_t:channel { connect send };
+allow brake_act_t tmem_asild_t:typed_mem { read map };
+allow brake_act_t self:ability {
+    PROCMGR_AID_PRIORITY
+    PROCMGR_AID_MEM_LOCK
+};
+# Only tmr_voter_t may issue braking deceleration vectors to brake_act_t
+allow brake_act_t tmr_voter_t:channel { receive reply };
+
+# ---------------------------------------------------------------------------
+# 5. QM Infotainment / Cabin Cluster (infotainment_t) — Strictly Non-Safety
+# ---------------------------------------------------------------------------
+# Default-deny MAC guarantees infotainment_t CANNOT open /dev/can0, CANNOT
+# connect to /dev/brakelink_act, CANNOT map tmem_asild_t, and CANNOT touch HAM.
+allow infotainment_t hmi_telemetry_ro_t:file { read };
+# Explicitly document forbidden cross-domain interference (ISO 26262 FFI audit):
+#   DENY infotainment_t -> dev_can0_t      (no raw CAN-FD bus injection)
+#   DENY infotainment_t -> dev_brake_act_t (no brake caliper actuation)
+#   DENY infotainment_t -> tmem_asild_t    (no checkpoint tampering)
+#   DENY infotainment_t -> dev_ham_t       (no HAM restart spoofing)

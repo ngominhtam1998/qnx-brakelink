@@ -1,0 +1,72 @@
+# QNX-BrakeLink: QNX Neutrino 8.0 ARM64 (aarch64le) Automotive ECU IFS Buildfile
+# Build with: mkifs -v brakelink_ecu_aarch64.build brakelink_ecu_aarch64.ifs
+# Target: ISO 26262 ASIL-D ADAS / Brake-by-Wire Domain Controller (NXP S32G / R-Car S4 / RPi4 HIL)
+
+[virtual=aarch64le,raw] .bootstrap = {
+    startup-bcm2711-rpi4 -v -D pl011
+    PATH=/proc/boot:/bin:/usr/bin LD_LIBRARY_PATH=/proc/boot:/lib:/usr/lib \
+    procnto-smp-instr -v -mr -P 63
+}
+
+[+script] .script = {
+    procmgr_symlink ../../proc/boot/libc.so.6 /usr/lib/ldqnx-64.so.2
+
+    display_msg "=== QNX-BrakeLink 8.0 ASIL-D Automotive ECU Boot (aarch64le) ==="
+
+    # 1. Push compiled ISO 26262 Security Policy BEFORE launching any safety or QM process
+    display_msg "[BOOT] Loading ISO 26262 MAC security policy (brakelink_asild.secpol)..."
+    secpolpush /etc/system/config/brakelink_asild.bin
+
+    # 2. Launch QNX High Availability Manager (HAM) inside ham_mon_t at priority 60
+    display_msg "[BOOT] Starting QNX High Availability Manager (HAM)..."
+    on -T ham_mon_t -p 60f /proc/boot/ham -v
+    waitfor /proc/ham 5
+
+    # 3. Launch deterministic CAN-FD hardware bus driver inside canfd_rx_t at priority 58
+    display_msg "[BOOT] Starting CAN-FD driver (/dev/can0 @ 500kbps/2Mbps)..."
+    on -T canfd_rx_t -p 58f /proc/boot/dev-can -b 500K -u 0
+    waitfor /dev/can0/rx0 5
+
+    # 4. Launch isolated Fail-Operational Brake-by-Wire Actuator inside brake_act_t at priority 56
+    display_msg "[BOOT] Starting Brake-by-Wire EMB Actuator (/dev/brakelink_act)..."
+    on -T brake_act_t -p 56f /proc/boot/brakelink_actuator --mrm-hold-ms 15
+    waitfor /dev/brakelink_act 5
+
+    # 5. Launch 2-of-3 Byzantine TMR Sensor-Fusion Voter inside tmr_voter_t at priority 55
+    display_msg "[BOOT] Starting ASIL-D 2-of-3 TMR Sensor-Fusion Voter (100 Hz)..."
+    on -T tmr_voter_t -p 55f /proc/boot/brakelink_voter --loop-ms 10 --ham-sla-ms 15
+
+    # 6. Optional QM Telemetry Bridge (strictly sandboxed in infotainment_t at priority 10)
+    display_msg "[BOOT] Starting sandboxed QM Cluster Telemetry Bridge (infotainment_t)..."
+    on -T infotainment_t -p 10r /proc/boot/ksh -c "echo QM_SANDBOX_ACTIVE"
+
+    display_msg "=== QNX-BrakeLink ECU Online: ASIL-D TMR + HAM Active ==="
+    [+session] /proc/boot/ksh &
+}
+
+[type=link] /bin/sh=/proc/boot/ksh
+[type=link] /dev/console=/dev/ser1
+
+# Core QNX 8.0 shared libraries
+libc.so.6
+libm.so.3
+libham.so.2
+libsecpol.so.1
+libcan.so.1
+
+# Security policy binary & boot tools
+/etc/system/config/brakelink_asild.bin = policy/brakelink_asild.bin
+
+[data=c]
+secpolpush
+ham
+on
+waitfor
+ksh
+pidin
+slay
+dev-can
+
+# QNX-BrakeLink ASIL-D Automotive Safety Binaries
+brakelink_voter    = build/aarch64/brakelink_voter
+brakelink_actuator = build/aarch64/brakelink_actuator
